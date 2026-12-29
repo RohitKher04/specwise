@@ -17,6 +17,16 @@ class AppError(Exception):
             self.error_code = error_code
 
 
+class UnauthorizedError(AppError):
+    status_code = status.HTTP_401_UNAUTHORIZED
+    error_code = "unauthorized"
+
+
+class ForbiddenError(AppError):
+    status_code = status.HTTP_403_FORBIDDEN
+    error_code = "forbidden"
+
+
 class NotFoundError(AppError):
     status_code = status.HTTP_404_NOT_FOUND
     error_code = "not_found"

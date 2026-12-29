@@ -2,50 +2,68 @@ from datetime import datetime
 from typing import Optional
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+from app.core.utils import normalize_slug
 
 
-class CategoryBase(BaseModel):
+class CategoryCreate(BaseModel):
     name: str = Field(..., min_length=1, max_length=120, examples=["Smartphones"])
-    slug: Optional[str] = Field(
-        default=None,
-        max_length=140,
-        description="Auto-generated from name if omitted.",
-        examples=["smartphones"],
-    )
+    slug: str = Field(..., min_length=1, max_length=140, examples=["smartphones"])
     description: Optional[str] = Field(default=None, max_length=1000)
-    image_url: Optional[str] = Field(default=None, max_length=1000)
-    display_order: int = Field(default=0, ge=0)
-    is_active: bool = True
 
+    @field_validator("name")
+    @classmethod
+    def strip_name(cls, v: str) -> str:
+        cleaned = v.strip()
+        if not cleaned:
+            raise ValueError("Name must not be blank.")
+        return cleaned
 
-class CategoryCreate(CategoryBase):
-    pass
+    @field_validator("slug")
+    @classmethod
+    def validate_slug(cls, v: str) -> str:
+        return normalize_slug(v)
 
 
 class CategoryUpdate(BaseModel):
     name: Optional[str] = Field(default=None, min_length=1, max_length=120)
     slug: Optional[str] = Field(default=None, min_length=1, max_length=140)
     description: Optional[str] = Field(default=None, max_length=1000)
-    image_url: Optional[str] = Field(default=None, max_length=1000)
-    display_order: Optional[int] = Field(default=None, ge=0)
     is_active: Optional[bool] = None
 
+    @field_validator("name")
+    @classmethod
+    def strip_name(cls, v: Optional[str]) -> Optional[str]:
+        if v is None:
+            return None
+        cleaned = v.strip()
+        if not cleaned:
+            raise ValueError("Name must not be blank.")
+        return cleaned
 
-class CategoryOut(CategoryBase):
+    @field_validator("slug")
+    @classmethod
+    def validate_slug(cls, v: Optional[str]) -> Optional[str]:
+        if v is None:
+            return None
+        return normalize_slug(v)
+
+
+class CategoryOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: UUID
+    name: str
     slug: str
+    description: Optional[str] = None
+    is_active: bool
     created_at: datetime
     updated_at: datetime
-    product_count: Optional[int] = Field(
-        default=None,
-        description="Included when requested with include_counts=true.",
-    )
 
 
 class CategorySummary(BaseModel):
     id: UUID
     name: str
     slug: str
+    is_active: bool

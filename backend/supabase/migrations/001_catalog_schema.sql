@@ -19,12 +19,20 @@ $$ LANGUAGE plpgsql;
 -- 1. Categories
 -- ----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS public.categories (
-    id         UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    name       VARCHAR(120) NOT NULL UNIQUE,
-    slug       VARCHAR(140) NOT NULL UNIQUE,
-    is_active  BOOLEAN NOT NULL DEFAULT TRUE,
-    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    name        VARCHAR(120) NOT NULL UNIQUE,
+    slug        VARCHAR(140) NOT NULL UNIQUE,
+    description TEXT,
+    is_active   BOOLEAN NOT NULL DEFAULT TRUE,
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+DROP TRIGGER IF EXISTS trg_categories_updated_at ON public.categories;
+CREATE TRIGGER trg_categories_updated_at
+    BEFORE UPDATE ON public.categories
+    FOR EACH ROW
+    EXECUTE FUNCTION public.set_updated_at();
 
 -- ----------------------------------------------------------------------------
 -- 2. Products (One category has many products)
@@ -35,8 +43,7 @@ CREATE TABLE IF NOT EXISTS public.products (
     name        VARCHAR(220) NOT NULL,
     slug        VARCHAR(240) NOT NULL UNIQUE,
     brand       VARCHAR(120) NOT NULL,
-    model       VARCHAR(120),
-    description TEXT,
+    description TEXT NOT NULL,
     image_url   TEXT,
     is_active   BOOLEAN NOT NULL DEFAULT TRUE,
     created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
@@ -44,8 +51,8 @@ CREATE TABLE IF NOT EXISTS public.products (
 );
 
 CREATE INDEX IF NOT EXISTS idx_products_category_id ON public.products (category_id);
-CREATE INDEX IF NOT EXISTS idx_products_brand ON public.products (LOWER(brand));
 CREATE INDEX IF NOT EXISTS idx_products_is_active ON public.products (is_active);
+CREATE INDEX IF NOT EXISTS idx_products_name ON public.products (LOWER(name), id);
 
 DROP TRIGGER IF EXISTS trg_products_updated_at ON public.products;
 CREATE TRIGGER trg_products_updated_at

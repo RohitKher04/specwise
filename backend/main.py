@@ -20,11 +20,7 @@ def create_app() -> FastAPI:
     application = FastAPI(
         title=settings.app_name,
         version=settings.app_version,
-        description=(
-            "Spec Wise backend API. Currently includes Feature 1: "
-            "Product Discovery & Catalog (categories, products, search, "
-            "filtering/sorting, and specifications)."
-        ),
+        description="Spec Wise backend API for categories and products catalog management.",
         docs_url="/docs",
         redoc_url="/redoc",
     )

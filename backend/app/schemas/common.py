@@ -9,10 +9,5 @@ class PaginatedResponse(BaseModel, Generic[T]):
     items: List[T]
     total: int = Field(ge=0)
     page: int = Field(ge=1)
-    page_size: int = Field(ge=1)
+    limit: int = Field(ge=1)
     total_pages: int = Field(ge=0)
-
-
-class MessageResponse(BaseModel):
-    message: str
-    id: str | None = None

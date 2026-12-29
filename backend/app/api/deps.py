@@ -9,7 +9,6 @@ from app.repositories.memory_catalog import InMemoryCatalogRepository
 from app.repositories.supabase_catalog import SupabaseCatalogRepository
 from app.services.category_service import CategoryService
 from app.services.product_service import ProductService
-from app.services.specification_service import SpecificationService
 
 
 @lru_cache(maxsize=1)
@@ -34,9 +33,3 @@ def get_product_service(
     repo: CatalogRepository = Depends(get_catalog_repository),
 ) -> ProductService:
     return ProductService(repo)
-
-
-def get_specification_service(
-    repo: CatalogRepository = Depends(get_catalog_repository),
-) -> SpecificationService:
-    return SpecificationService(repo)

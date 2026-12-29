@@ -1,123 +1,58 @@
 import math
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict
 
 from app.core.exceptions import ConflictError, NotFoundError
-from app.core.utils import ensure_unique_slug, is_valid_uuid, slugify
 from app.repositories.interfaces import CatalogRepository
-from app.schemas.product import ProductCreate, ProductSortBy, ProductUpdate
-from app.services.specification_service import group_specifications
-
-
-def _parse_brands(brand: Optional[str]) -> Optional[List[str]]:
-    if not brand:
-        return None
-    items = [item.strip() for item in brand.split(",") if item.strip()]
-    return items or None
+from app.schemas.product import ProductCreate, ProductUpdate
 
 
 class ProductService:
     def __init__(self, repo: CatalogRepository):
         self.repo = repo
 
-    def _resolve_category_id(self, category: Optional[str]) -> Optional[str]:
-        if not category:
-            return None
-        if is_valid_uuid(category):
-            found = self.repo.get_category_by_id(category)
-        else:
-            found = self.repo.get_category_by_slug(category.lower())
-        return found["id"] if found else None
-
     def list_products(
         self,
         *,
-        q: Optional[str] = None,
-        category: Optional[str] = None,
-        brand: Optional[str] = None,
-        spec_key: Optional[str] = None,
-        spec_value: Optional[str] = None,
-        is_featured: Optional[bool] = None,
         include_inactive: bool = False,
-        sort_by: ProductSortBy = ProductSortBy.NEWEST,
         page: int = 1,
-        page_size: int = 20,
+        limit: int = 20,
     ) -> Dict[str, Any]:
-        category_id = self._resolve_category_id(category)
-        if category and category_id is None:
-            return {
-                "items": [],
-                "total": 0,
-                "page": page,
-                "page_size": page_size,
-                "total_pages": 0,
-            }
-
         items, total = self.repo.list_products(
-            q=q,
-            category_id=category_id,
-            brands=_parse_brands(brand),
-            spec_key=spec_key,
-            spec_value=spec_value,
-            is_featured=is_featured,
             include_inactive=include_inactive,
-            sort_by=sort_by,
             page=page,
-            page_size=page_size,
+            limit=limit,
         )
-        total_pages = math.ceil(total / page_size) if total > 0 else 0
+        total_pages = math.ceil(total / limit) if total > 0 else 0
         return {
             "items": items,
             "total": total,
             "page": page,
-            "page_size": page_size,
+            "limit": limit,
             "total_pages": total_pages,
         }
 
-    def list_featured_products(self, *, limit: int = 8) -> List[Dict[str, Any]]:
-        items, _ = self.repo.list_products(
-            is_featured=True,
-            include_inactive=False,
-            sort_by=ProductSortBy.NEWEST,
-            page=1,
-            page_size=limit,
-        )
-        return items
-
-    def get_product_detail(self, product_id_or_slug: str) -> Dict[str, Any]:
-        if is_valid_uuid(product_id_or_slug):
-            product = self.repo.get_product_by_id(product_id_or_slug)
-        else:
-            product = self.repo.get_product_by_slug(product_id_or_slug.lower())
+    def get_product_detail(self, product_id: str, *, is_admin: bool = False) -> Dict[str, Any]:
+        product = self.repo.get_product_by_id(product_id)
         if not product:
-            raise NotFoundError(f"Product '{product_id_or_slug}' not found.")
+            raise NotFoundError(f"Product '{product_id}' not found.")
 
-        specs = self.repo.list_specifications(product["id"])
-        return {
-            **product,
-            "specifications": specs,
-            "grouped_specifications": group_specifications(specs),
-        }
+        category = product.get("category") or {}
+        if not is_admin and (not product["is_active"] or not category.get("is_active", False)):
+            raise NotFoundError(f"Product '{product_id}' not found.")
+        return product
 
     def create_product(self, data: ProductCreate) -> Dict[str, Any]:
         payload = data.model_dump()
         category_id = str(payload["category_id"])
-        if not self.repo.get_category_by_id(category_id):
+        category = self.repo.get_category_by_id(category_id)
+        if not category:
             raise NotFoundError(f"Category '{category_id}' not found.")
+        if not category["is_active"]:
+            raise ConflictError(f"Category '{category_id}' is inactive.")
         payload["category_id"] = category_id
 
-        base_slug = slugify(payload["slug"] or payload["name"])
-        if payload.get("slug"):
-            if self.repo.get_product_by_slug(base_slug):
-                raise ConflictError(f"Product slug '{base_slug}' already exists.")
-            payload["slug"] = base_slug
-        else:
-            existing_rows, _ = self.repo.list_products(
-                include_inactive=True,
-                page=1,
-                page_size=1000,
-            )
-            existing_slugs = {row["slug"] for row in existing_rows}
-            payload["slug"] = ensure_unique_slug(base_slug, existing_slugs)
+        if self.repo.get_product_by_slug(payload["slug"]):
+            raise ConflictError(f"Product slug '{payload['slug']}' already exists.")
 
         return self.repo.create_product(payload)
 
@@ -127,57 +62,35 @@ class ProductService:
             raise NotFoundError(f"Product '{product_id}' not found.")
 
         payload = data.model_dump(exclude_unset=True)
-        if "category_id" in payload and payload["category_id"] is not None:
-            cat_id = str(payload["category_id"])
-            if not self.repo.get_category_by_id(cat_id):
-                raise NotFoundError(f"Category '{cat_id}' not found.")
-            payload["category_id"] = cat_id
-
-        if "slug" in payload and payload["slug"] is not None:
-            normalized = slugify(payload["slug"])
-            conflict = self.repo.get_product_by_slug(normalized)
-            if conflict and conflict["id"] != product_id:
-                raise ConflictError(f"Product slug '{normalized}' already exists.")
-            payload["slug"] = normalized
-
         if not payload:
             return existing
+
+        target_category_id = str(existing["category_id"])
+        if "category_id" in payload:
+            if payload["category_id"] is None:
+                raise ConflictError("Product category_id cannot be null.")
+            target_category_id = str(payload["category_id"])
+            category = self.repo.get_category_by_id(target_category_id)
+            if not category:
+                raise NotFoundError(f"Category '{target_category_id}' not found.")
+            if not category["is_active"]:
+                raise ConflictError(f"Category '{target_category_id}' is inactive.")
+            payload["category_id"] = target_category_id
+
+        # Prevent reactivating a product under an inactive category.
+        if payload.get("is_active") is True and "category_id" not in payload:
+            current_category = self.repo.get_category_by_id(target_category_id)
+            if not current_category or not current_category["is_active"]:
+                raise ConflictError(f"Category '{target_category_id}' is inactive.")
+
+        if "slug" in payload:
+            if payload["slug"] is None:
+                raise ConflictError("Product slug cannot be null.")
+            conflict = self.repo.get_product_by_slug(payload["slug"])
+            if conflict and conflict["id"] != product_id:
+                raise ConflictError(f"Product slug '{payload['slug']}' already exists.")
+
         updated = self.repo.update_product(product_id, payload)
         if not updated:
             raise NotFoundError(f"Product '{product_id}' not found.")
         return updated
-
-    def delete_product(self, product_id: str) -> None:
-        if not self.repo.get_product_by_id(product_id):
-            raise NotFoundError(f"Product '{product_id}' not found.")
-        deleted = self.repo.delete_product(product_id)
-        if not deleted:
-            raise NotFoundError(f"Product '{product_id}' not found.")
-
-    def list_brands(
-        self,
-        *,
-        category: Optional[str] = None,
-        include_inactive: bool = False,
-    ) -> List[str]:
-        category_id = self._resolve_category_id(category)
-        if category and category_id is None:
-            return []
-        return self.repo.list_brands(category_id=category_id, include_inactive=include_inactive)
-
-    def get_filter_options(
-        self,
-        *,
-        category: Optional[str] = None,
-        include_inactive: bool = False,
-    ) -> Dict[str, Any]:
-        category_id = self._resolve_category_id(category)
-        if category and category_id is None:
-            return {"brands": [], "spec_facets": {}}
-        return {
-            "brands": self.repo.list_brands(category_id=category_id, include_inactive=include_inactive),
-            "spec_facets": self.repo.list_spec_facets(
-                category_id=category_id,
-                include_inactive=include_inactive,
-            ),
-        }
